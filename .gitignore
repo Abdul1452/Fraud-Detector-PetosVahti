@@ -16,6 +16,12 @@ data/
 models/*.joblib
 models/*.pkl
 
+# Runtime state: feature-store snapshots and local audit databases
+state/
+*.sqlite3
+*.sqlite3-*
+*.json.gz
+
 # Notebooks: strip outputs before commit (nbstripout)
 .ipynb_checkpoints/
 

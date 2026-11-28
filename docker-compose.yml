@@ -1,10 +1,19 @@
-# Streaming stack: Kafka (KRaft, single node) → scoring API → decisions topic.
+# Streaming stack: Kafka (KRaft, single node) → scoring API → decisions topic + PostgreSQL audit log.
 #   docker compose up --build        then open http://localhost:8000
 # The producer replays 35 days of synthetic history (profiles only), then streams live.
+#
+# Optional environment (shell or .env next to this file):
+#   PETOSVAHTI_API_KEYS   comma-separated API keys; empty = open API (local only)
+#   POSTGRES_PASSWORD     audit database password (default is for local demos only)
+#
+# Lifetimes: Kafka topics and the API's feature-store snapshot live in their containers
+# (kept by `docker compose restart`, wiped by `docker compose down`, so they stay
+# consistent with each other). The audit database is a named volume and survives
+# `down`; `docker compose down -v` wipes it too.
 
 x-app: &app
   build: .
-  image: petosvahti:1.0.0
+  image: petosvahti:1.1.0
   environment: &app-env
     PETOSVAHTI_KAFKA_BOOTSTRAP: kafka:9092
   depends_on:
@@ -37,6 +46,22 @@ services:
       timeout: 10s
       retries: 20
 
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: petosvahti
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-petosvahti-local}
+      POSTGRES_DB: petosvahti
+    ports:
+      - "55432:5432" # inspect the audit log from the host: psql -h localhost -p 55432 -U petosvahti
+    volumes:
+      - audit-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U petosvahti -d petosvahti"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   producer:
     <<: *app
     command: ["petosvahti", "produce", "--rate", "4"]
@@ -49,5 +74,16 @@ services:
     environment:
       <<: *app-env
       PETOSVAHTI_SOURCE: kafka
+      PETOSVAHTI_AUDIT_URL: postgresql://petosvahti:${POSTGRES_PASSWORD:-petosvahti-local}@postgres:5432/petosvahti
+      PETOSVAHTI_STATE_PATH: /app/state/profiles.json.gz
+      PETOSVAHTI_API_KEYS: ${PETOSVAHTI_API_KEYS:-}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
     ports:
       - "8000:8000"
+
+volumes:
+  audit-db:

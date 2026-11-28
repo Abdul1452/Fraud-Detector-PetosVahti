@@ -2,7 +2,7 @@
 
 setup:            ## create venv + install dev deps + pre-commit hooks
 	python3.12 -m venv .venv && . .venv/bin/activate && \
-	pip install -e ".[dev,stream]" && pre-commit install
+	pip install -e ".[dev,stream,postgres]" && pre-commit install
 
 lint:
 	ruff check . && ruff format --check .
@@ -22,7 +22,7 @@ train:            ## simulate, train, replay-evaluate -> models/fraud_model.jobl
 	petosvahti train
 
 report:           ## train + regenerate the committed evaluation report
-	petosvahti train --report docs/05-evaluation/model-evaluation-v1.md
+	petosvahti train --report docs/05-evaluation/model-evaluation-v2.md
 
 demo:             ## live dashboard with the in-process simulator (trains first if needed)
 	petosvahti demo
@@ -30,5 +30,5 @@ demo:             ## live dashboard with the in-process simulator (trains first 
 serve:
 	petosvahti serve
 
-docker:           ## Kafka + producer + API in Docker -> http://localhost:8000
+docker:           ## Kafka + producer + API + PostgreSQL audit log in Docker -> http://localhost:8000
 	docker compose up --build

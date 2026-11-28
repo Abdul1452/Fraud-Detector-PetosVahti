@@ -8,16 +8,53 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    services:
+      postgres: # exercises the PostgreSQL audit-log backend (SQLite is tested everywhere)
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: petosvahti
+          POSTGRES_PASSWORD: petosvahti-ci
+          POSTGRES_DB: petosvahti
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U petosvahti -d petosvahti"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PETOSVAHTI_TEST_POSTGRES_URL: postgresql://petosvahti:petosvahti-ci@localhost:5432/petosvahti
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -e ".[dev,stream]"
+        run: pip install -e ".[dev,stream,postgres]"
       - name: Lint (ruff)
         run: ruff check . && ruff format --check .
       - name: Type check (mypy)
         run: mypy
-      - name: Tests (pytest + coverage)
+      - name: Tests (pytest + coverage gate 80 %)
         run: pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose file
+        run: docker compose config --quiet
+      - name: Build image (trains the model at build time)
+        run: docker build -t petosvahti:ci .
+      - name: Smoke test the image
+        run: |
+          docker run -d --name petosvahti -p 8000:8000 -e PETOSVAHTI_SOURCE=none petosvahti:ci
+          for i in $(seq 1 30); do
+            curl -fs localhost:8000/health && break
+            sleep 2
+          done
+          curl -fs localhost:8000/health | grep -q '"status":"ok"'
+          curl -fs -X POST localhost:8000/score -H "Content-Type: application/json" \
+            -d '{"customer_id":"C1","amount_eur":25,"channel":"card","payee_id":"p","payee_name":"Prisma","device_id":"d"}' \
+            | grep -q '"decision"'
+          docker rm -f petosvahti

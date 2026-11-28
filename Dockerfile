@@ -9,13 +9,14 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install ".[stream]"
+RUN pip install ".[stream,postgres]"
 
 # Bake the trained model into the image: containers start instantly, and every
 # container built from the same commit serves the same reproducible model.
 RUN petosvahti train
 
-RUN useradd --create-home --uid 10001 app && chown -R app /app
+# state/: feature-store snapshot (PETOSVAHTI_STATE_PATH); data/: local SQLite audit log.
+RUN useradd --create-home --uid 10001 app && mkdir -p /app/state /app/data && chown -R app /app
 USER app
 
 EXPOSE 8000
