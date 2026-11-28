@@ -11,6 +11,8 @@ from pathlib import Path
 
 from petosvahti.config import Settings
 
+DEMO_AUDIT_URL = "sqlite:///data/audit.sqlite3"
+
 
 def _train(args: argparse.Namespace) -> int:
     from petosvahti.training import QUICK_CONFIG, TrainConfig, train
@@ -101,12 +103,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
     s.add_argument("--source", choices=["simulator", "kafka", "none"], help="transaction source")
+    s.add_argument("--audit-url", help="sqlite:///path or postgresql://... (default: off)")
 
     d = sub.add_parser("demo", help="train if needed, then serve with the live simulator")
     d.add_argument("--host", default="127.0.0.1")
     d.add_argument("--port", type=int, default=8000)
     d.add_argument("--quick", action="store_true", help="train the quick model if none exists")
     d.add_argument("--no-browser", action="store_true")
+    d.add_argument(
+        "--audit-url",
+        help=f"decision audit log (default {DEMO_AUDIT_URL}; 'off' to disable)",
+    )
 
     p = sub.add_parser("produce", help="stream synthetic transactions into Kafka")
     p.add_argument(
@@ -124,10 +131,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "train":
         return _train(args)
     if args.command == "serve":
-        settings = Settings(source=args.source) if args.source else defaults
+        overrides: dict[str, object] = {}
+        if args.source:
+            overrides["source"] = args.source
+        if args.audit_url:
+            overrides["audit_url"] = args.audit_url
+        settings = defaults.model_copy(update=overrides)
         return _serve(settings, args.host, args.port)
     if args.command == "demo":
         settings = Settings(source="simulator")
+        audit_url = args.audit_url or settings.audit_url or DEMO_AUDIT_URL
+        settings = settings.model_copy(
+            update={"audit_url": None if audit_url == "off" else audit_url}
+        )
         _ensure_model(settings, args.quick)
         return _serve(settings, args.host, args.port, open_browser=not args.no_browser)
     return _produce(args)

@@ -3,16 +3,17 @@
 import logging
 import random
 import threading
-from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-from petosvahti.api.feed import LEGIT, Feed
+from petosvahti.api.feed import LEGIT
+from petosvahti.api.recorder import Recorder
 from petosvahti.config import Settings
 from petosvahti.domain import HELSINKI, Channel, FraudPattern, Transaction
 from petosvahti.generator import Simulator
 from petosvahti.generator import finnish as fi
 from petosvahti.scoring.scorer import Scorer, ScoreResult
+from petosvahti.scoring.snapshot import Snapshot, save_snapshot
 from petosvahti.streaming.kafka import ConsumerStatus, consume_and_score
 
 log = logging.getLogger(__name__)
@@ -28,9 +29,9 @@ class StreamSource(Protocol):
 class SimulatorSource:
     """Warms profiles from simulated history, then streams live at `rate` tx/s."""
 
-    def __init__(self, scorer: Scorer, feed: Feed, settings: Settings) -> None:
+    def __init__(self, scorer: Scorer, recorder: Recorder, settings: Settings) -> None:
         self._scorer = scorer
-        self._feed = feed
+        self._recorder = recorder
         self._sim = Simulator(
             settings.sim_customers,
             settings.sim_seed,
@@ -73,7 +74,7 @@ class SimulatorSource:
             lt = next(self._sim)
             result = self._scorer.score(lt.transaction)
             label = lt.fraud_pattern.value if lt.fraud_pattern else LEGIT
-            self._feed.add(lt.transaction, result, "stream", label)
+            self._recorder.add(lt.transaction, result, "stream", label)
             self._stop.wait(1.0 / self.rate)
 
     # -- controls ---------------------------------------------------------
@@ -161,15 +162,30 @@ class SimulatorSource:
 
 
 class KafkaSource:
-    """Consumes `petosvahti.transactions`, scores, publishes `petosvahti.decisions`."""
+    """Consumes `petosvahti.transactions`, scores, publishes `petosvahti.decisions`.
 
-    def __init__(self, scorer: Scorer, feed: Feed, settings: Settings) -> None:
+    With `PETOSVAHTI_STATE_PATH` set, the feature store is checkpointed together
+    with the consumed offsets from the consumer thread, and a restart resumes
+    from the snapshot instead of replaying the topic.
+    """
+
+    def __init__(
+        self,
+        scorer: Scorer,
+        recorder: Recorder,
+        settings: Settings,
+        snapshot: Snapshot | None = None,
+    ) -> None:
         self._scorer = scorer
-        self._feed = feed
+        self._recorder = recorder
         self._settings = settings
         self._status = ConsumerStatus()
+        # Next offset per "topic:partition"; survives consumer retries within this process.
+        self._offsets: dict[str, int] = dict(snapshot.offsets) if snapshot else {}
+        self._status.resumed_from_snapshot = bool(self._offsets)
         self._stop = threading.Event()
         self._last_seen: datetime | None = None
+        self.checkpoints = 0
         self._thread = threading.Thread(target=self._run, name="petosvahti-kafka", daemon=True)
 
     def start(self) -> None:
@@ -181,13 +197,30 @@ class KafkaSource:
 
     def _on_scored(self, tx: Transaction, result: ScoreResult, label: str | None) -> None:
         self._last_seen = tx.timestamp
-        self._feed.add(tx, result, "stream", label)
+        self._recorder.add(tx, result, "stream", label)
+
+    def _checkpoint(self, offsets: dict[str, int]) -> None:
+        path = self._settings.state_path
+        if path is None or not offsets:
+            return
+        try:
+            save_snapshot(path, self._scorer.export_state(), offsets)
+            self.checkpoints += 1
+        except OSError as exc:  # disk full / read-only: keep scoring, warn
+            log.warning("feature-store checkpoint to %s failed: %s", path, exc)
 
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
                 consume_and_score(
-                    self._scorer, self._settings, self._on_scored, self._stop, self._status
+                    self._scorer,
+                    self._settings,
+                    self._on_scored,
+                    self._stop,
+                    self._status,
+                    offsets=self._offsets,
+                    checkpoint=self._checkpoint if self._settings.state_path else None,
+                    checkpoint_every=self._settings.state_checkpoint_seconds,
                 )
             except Exception as exc:  # broker down, etc. — keep the API alive and retry
                 self._status.connected = False
@@ -205,5 +238,6 @@ class KafkaSource:
             "bootstrap": self._settings.kafka_bootstrap,
             "topic": self._settings.kafka_transactions_topic,
             "sim_time": self.clock().isoformat(timespec="seconds"),
-            **asdict(self._status),
+            "checkpoints": self.checkpoints,
+            **self._status.as_dict(),
         }
