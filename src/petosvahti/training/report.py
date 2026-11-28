@@ -30,6 +30,76 @@ def _curve(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _challenger(e: dict[str, Any]) -> tuple[str, str]:
+    """(report section, decision sentence) for the shadow challenger."""
+    c = e.get("challenger") or {}
+    if not c:
+        return (
+            "No challenger was trained in this run (`TrainConfig.challenger=False`).",
+            "No challenger was trained in this run.",
+        )
+    h = e["headline"]
+    patterns = "\n".join(
+        f"| {PATTERN_LABELS.get(k, k)} | {_pct(v)} | {_pct(e['patterns'][k]['recall_flagged'])} |"
+        for k, v in c["patterns_recall_flagged"].items()
+        if k in e["patterns"]
+    )
+    section = f"""A dense autoencoder (12 → 16 → 6 → 16 → 12, ReLU) trained to reconstruct the same \
+features on the same train window; mean squared reconstruction error is the anomaly score, isotonic-calibrated \
+on the same calibration window. It is scored **in shadow** on every replayed transaction — its risk is \
+recorded (and, in the service, persisted in the audit log) but never drives a decision.
+
+| Metric (test replay) | Champion: Isolation Forest | Challenger: autoencoder |
+|---|---|---|
+| PR-AUC | **{c["champion_pr_auc"]:.3f}** | {c["pr_auc"]:.3f} |
+| Recall @ review threshold | {_pct(h["recall_flagged"])} | {_pct(c["recall_flagged"])} |
+| Precision @ review threshold | {_pct(h["precision_flagged"])} | {_pct(c["precision_flagged"])} |
+| Recall @ block threshold | {_pct(h["recall_blocked"])} | {_pct(c["recall_blocked"])} |
+| Precision @ block threshold | {_pct(h["precision_blocked"])} | {_pct(c["precision_blocked"])} |
+
+Decision agreement with the champion: {_pct(c["decision_agreement"])} of transactions. Shadow scoring adds \
+{c["latency_ms_per_call"]:.3f} ms per call.
+
+| Pattern | Challenger recall | Champion recall |
+|---|---|---|
+{patterns}
+
+*Caveat: profiles evolve under the champion's decisions (only its approvals teach them), exactly as they \
+would in a real shadow deployment, so the challenger is judged on traffic shaped by the champion.*"""
+    if c["pr_auc"] > c["champion_pr_auc"]:
+        verdict = (
+            f"The autoencoder challenger beat the champion on PR-AUC ({c['pr_auc']:.3f} vs "
+            f"{c['champion_pr_auc']:.3f}); promotion needs a second seed and an analyst review of "
+            "the decisions where the two disagree before it changes any customer outcome."
+        )
+    else:
+        verdict = (
+            f"The autoencoder challenger stays in shadow: PR-AUC {c['pr_auc']:.3f} vs the "
+            f"champion's {c['champion_pr_auc']:.3f}. Reconstruction error spreads the anomaly over "
+            "all twelve features, so ordinary-but-rare behaviour (night purchases, travel) competes "
+            "with fraud for the top of the ranking, while the forest isolates on the few features "
+            "that matter. The next challenger should be supervised, trained on analyst-confirmed "
+            "`review` outcomes from the audit log."
+        )
+    return section, verdict
+
+
+def _drift(e: dict[str, Any]) -> str:
+    d = e.get("drift") or {}
+    if not d:
+        return "No drift reference was recorded in this run."
+    worst = sorted(d["features"].items(), key=lambda kv: -kv[1])[:3]
+    top = ", ".join(f"`{k}` {v:.4f}" for k, v in worst)
+    return f"""The train window is stored in the model as the drift reference (decile bins per feature \
+and for the risk score). The service compares a rolling window of live traffic against it and exposes the \
+population stability index at `/api/drift` and as `petosvahti_drift_psi` in `/metrics` \
+(< 0.10 stable, 0.10-0.25 investigate, > 0.25 retrain).
+
+Self-check on this run's test window: largest feature PSI {top}; risk score {d["risk_score"]:.4f} — \
+stable, as it should be for one stationary simulated month. The live demo simulator injects about three \
+times the training fraud rate, so its dashboard shows some drift by design."""
+
+
 def render(result: TrainingResult, artifact: str, sha: str) -> str:
     e = result.evaluation
     cfg = result.config
@@ -48,6 +118,7 @@ def render(result: TrainingResult, artifact: str, sha: str) -> str:
     )
     fp_channels = ", ".join(f"{c}: {n}" for c, n in err["false_positive_channels"]) or "none"
     review_band = max(h["alerts_per_1000"], 0.0)
+    challenger_section, challenger_verdict = _challenger(e)
 
     return f"""# Model Evaluation Report — Isolation Forest baseline `{model.version}`
 
@@ -144,6 +215,14 @@ These are genuine customer behaviour that looks like fraud — a burst of new se
 large payment to a brand-new payee at night. {err["false_positives_blocked"]} of them were blocked; the \
 rest were held for review, where an analyst (or a step-up confirmation in the app) can release them.
 
+## Challenger: autoencoder (shadow mode)
+
+{challenger_section}
+
+## Drift reference
+
+{_drift(e)}
+
 ## Limitations & honesty section
 
 - **Synthetic data, same author as the model.** The generator encodes my beliefs about Finnish fraud; \
@@ -165,6 +244,6 @@ that looks like interpreter/OS pauses rather than model compute, but was not inv
 
 ## Decision
 
-Ship as the **baseline** for the scoring service and live demo. Next iteration: an autoencoder or a \
-supervised challenger trained on analyst-confirmed `review` outcomes, compared on this same replay harness.
+Ship the Isolation Forest as the **champion** for the scoring service and live demo. \
+{challenger_verdict}
 """

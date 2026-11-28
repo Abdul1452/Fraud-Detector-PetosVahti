@@ -17,7 +17,9 @@ an approved first APP-scam transfer would whitelist the mule for the second.
 
 import math
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from petosvahti.domain import HELSINKI, HOME_COUNTRY, INSTANT_CHANNELS, Transaction
 
@@ -144,6 +146,43 @@ class FeatureStore:
         features = self.extract(tx)
         self.update(tx, learn=learn)
         return features
+
+    # -- persistence (see snapshot.py) -----------------------------------------
+
+    def to_state(self) -> dict[str, dict[str, Any]]:
+        """JSON-serialisable copy of every profile (epoch-second timestamps)."""
+        return {
+            cid: {
+                "recent": [[when, amount, was_new] for when, amount, was_new in p.recent],
+                "last_ts": p.last_ts,
+                "n": p.n,
+                "mean_log": p.mean_log,
+                "m2_log": p.m2_log,
+                "payees": dict(p.payees),
+                "devices": sorted(p.devices),
+                "countries": sorted(p.countries),
+            }
+            for cid, p in self._profiles.items()
+        }
+
+    @classmethod
+    def from_state(cls, state: Mapping[str, Mapping[str, Any]]) -> "FeatureStore":
+        store = cls()
+        for cid, s in state.items():
+            store._profiles[cid] = CustomerProfile(
+                recent=deque(
+                    (float(when), float(amount), bool(was_new))
+                    for when, amount, was_new in s["recent"]
+                ),
+                last_ts=None if s["last_ts"] is None else float(s["last_ts"]),
+                n=int(s["n"]),
+                mean_log=float(s["mean_log"]),
+                m2_log=float(s["m2_log"]),
+                payees={str(k): float(v) for k, v in s["payees"].items()},
+                devices={str(d) for d in s["devices"]},
+                countries={str(c) for c in s["countries"]},
+            )
+        return store
 
 
 def as_dict(features: FeatureVector) -> dict[str, float]:
