@@ -73,13 +73,27 @@ would in a real shadow deployment, so the challenger is judged on traffic shaped
             "the decisions where the two disagree before it changes any customer outcome."
         )
     else:
+        gaps = {
+            k: e["patterns"][k]["recall_flagged"] - v
+            for k, v in c["patterns_recall_flagged"].items()
+            if k in e["patterns"]
+        }
+        worst = max(gaps, key=lambda k: gaps[k]) if gaps else None
+        weakest = (
+            f" Its weakest pattern is {PATTERN_LABELS.get(worst, worst)}: "
+            f"{_pct(c['patterns_recall_flagged'][worst])} flagged vs the champion's "
+            f"{_pct(e['patterns'][worst]['recall_flagged'])}."
+            if worst
+            else ""
+        )
         verdict = (
             f"The autoencoder challenger stays in shadow: PR-AUC {c['pr_auc']:.3f} vs the "
-            f"champion's {c['champion_pr_auc']:.3f}. Reconstruction error spreads the anomaly over "
-            "all twelve features, so ordinary-but-rare behaviour (night purchases, travel) competes "
-            "with fraud for the top of the ranking, while the forest isolates on the few features "
-            "that matter. The next challenger should be supervised, trained on analyst-confirmed "
-            "`review` outcomes from the audit log."
+            f"champion's {c['champion_pr_auc']:.3f}.{weakest} A plausible explanation, not yet "
+            "verified: reconstruction error averages the anomaly over all twelve features, so a "
+            "payment that is unusual on only two or three of them (amount, new payee, instant "
+            "rail) scores lower than ordinary-but-rare behaviour, whereas the forest isolates it "
+            "on those few features. The next challenger should be supervised, trained on "
+            "analyst-confirmed `review` outcomes from the audit log."
         )
     return section, verdict
 
