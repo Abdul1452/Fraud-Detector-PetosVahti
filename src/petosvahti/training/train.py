@@ -4,7 +4,11 @@ Time-ordered splits over one continuous simulated stream (no shuffling, so
 no leakage from the future):
 
     | warm-up | train | calibrate | test (replay) |
-      profiles   fit     Platt map   scored online by the real Scorer
+      profiles   fit     isotonic    scored online by the real Scorer
+
+The autoencoder challenger is fitted and calibrated on the same windows and
+scored in shadow on the same replay, so champion and challenger are compared
+on identical traffic. The train window also becomes the drift reference.
 
 The test window is not scored as a static matrix: every transaction goes
 through `Scorer.score` in order, so the evaluation includes the online
@@ -14,6 +18,7 @@ per-call latency.
 
 import collections
 import hashlib
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -28,10 +33,12 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 
 from petosvahti.domain import HELSINKI, FraudPattern, Transaction
 from petosvahti.generator import Simulator
+from petosvahti.scoring.autoencoder import Autoencoder
+from petosvahti.scoring.drift import DriftReference
 from petosvahti.scoring.features import FEATURE_NAMES, FeatureStore, FeatureVector
 from petosvahti.scoring.forest import CompiledForest
 from petosvahti.scoring.model import FraudModel
-from petosvahti.scoring.policy import Decision
+from petosvahti.scoring.policy import Decision, decide
 from petosvahti.scoring.reasons import base_rates
 from petosvahti.scoring.scorer import Scorer, ScoreResult
 
@@ -51,6 +58,8 @@ class TrainConfig:
     fraud_incidents_per_1000_per_day: float = 3.5
     n_estimators: int = 300
     max_samples: int = 1024
+    challenger: bool = True
+    challenger_max_iter: int = 60
 
 
 # Small enough for CI and first-run demos (~10 s), still enough fraud to calibrate.
@@ -62,6 +71,7 @@ QUICK_CONFIG = TrainConfig(
     fraud_incidents_per_1000_per_day=10.0,
     n_estimators=100,
     max_samples=256,
+    challenger_max_iter=25,
 )
 
 
@@ -131,12 +141,13 @@ def train(cfg: TrainConfig | None = None, log: Callable[[str], None] = print) ->
     calib_anomaly = -forest.score_samples(calib_w.x())
     if not calib_w.y().any():
         raise RuntimeError("calibration window has no fraud; lengthen it or raise the fraud rate")
-    iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
-    iso.fit(calib_anomaly, calib_w.y())
-    knots = (
-        np.asarray(iso.X_thresholds_, dtype=np.float64),
-        np.asarray(iso.y_thresholds_, dtype=np.float64),
-    )
+    knots = _isotonic(calib_anomaly, calib_w.y())
+
+    challenger = None
+    if cfg.challenger:
+        challenger = Autoencoder.fit(train_w.x(), seed=cfg.seed, max_iter=cfg.challenger_max_iter)
+        challenger.calibrate(_isotonic(challenger.error(calib_w.x()), calib_w.y()))
+        log("fitted autoencoder challenger (shadow mode)")
 
     trained_at = datetime.now(UTC)
     model = FraudModel(
@@ -146,7 +157,10 @@ def train(cfg: TrainConfig | None = None, log: Callable[[str], None] = print) ->
         reason_rates=base_rates(train_w.rows),
         version=f"iforest-{trained_at:%Y%m%d}-s{cfg.seed}",
         trained_at=trained_at.isoformat(timespec="seconds"),
+        challenger=challenger,
     )
+    train_x = train_w.x()
+    model.drift_reference = DriftReference.fit(train_x, FEATURE_NAMES, model.risk(train_x))
 
     scorer = Scorer(model, store)
     records = [
@@ -156,6 +170,8 @@ def train(cfg: TrainConfig | None = None, log: Callable[[str], None] = print) ->
     log(f"replayed {len(records):,} test transactions through the online scorer")
 
     evaluation = evaluate(records, train_w, cfg)
+    evaluation["challenger"] = evaluate_challenger(model, records)
+    evaluation["drift"] = drift_self_check(model, records)
     # Policy cut-offs are chosen on this curve, never on the test window.
     calib_risk = model.risk_from_anomaly(calib_anomaly)
     calib_y: BoolArray = np.asarray(calib_w.y(), dtype=np.bool_)
@@ -168,6 +184,15 @@ def train(cfg: TrainConfig | None = None, log: Callable[[str], None] = print) ->
         "config": {k: str(v) for k, v in asdict(cfg).items()},
     }
     return TrainingResult(model, cfg, evaluation, records)
+
+
+def _isotonic(score: FloatArray, y: npt.NDArray[np.int_]) -> tuple[FloatArray, FloatArray]:
+    """Monotone map score -> P(fraud) as interpolation knots."""
+    iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip").fit(score, y)
+    return (
+        np.asarray(iso.X_thresholds_, dtype=np.float64),
+        np.asarray(iso.y_thresholds_, dtype=np.float64),
+    )
 
 
 # -- evaluation ----------------------------------------------------------------
@@ -294,6 +319,60 @@ def evaluate(records: Sequence[ReplayRecord], train_w: Window, cfg: TrainConfig)
             "false_positive_reasons": reason_combos(fp),
         },
     }
+
+
+def evaluate_challenger(model: FraudModel, records: Sequence[ReplayRecord]) -> dict[str, Any]:
+    """Shadow evaluation: what the challenger *would* have decided on the same replay.
+
+    Caveat: profiles evolved under the champion's decisions (only its approvals
+    taught them) — exactly as in a real shadow deployment.
+    """
+    if model.challenger is None or not records:
+        return {}
+    y: BoolArray = np.asarray([r.pattern is not None for r in records], dtype=np.bool_)
+    champion = np.asarray([r.result.risk_score for r in records])
+    risk = np.asarray([r.result.challenger_risk or 0.0 for r in records])
+    decisions = [decide(float(v)) for v in risk]
+    flagged: BoolArray = np.asarray([d is not Decision.APPROVE for d in decisions], dtype=np.bool_)
+    blocked: BoolArray = np.asarray([d is Decision.BLOCK for d in decisions], dtype=np.bool_)
+    champion_decisions = [r.result.decision for r in records]
+
+    patterns: dict[str, float] = {}
+    for pattern in FraudPattern:
+        mask: BoolArray = np.asarray([r.pattern is pattern for r in records], dtype=np.bool_)
+        if mask.any():
+            patterns[pattern.value] = float(flagged[mask].mean())
+
+    x = _test_matrix(records[:1000])
+    started = time.perf_counter()
+    for row in x:
+        model.challenger.risk(row[np.newaxis, :])
+    per_call_ms = 1000 * (time.perf_counter() - started) / max(len(x), 1)
+
+    return {
+        "pr_auc": float(average_precision_score(y, risk)),
+        "champion_pr_auc": float(average_precision_score(y, champion)),
+        "recall_flagged": _precision_recall(flagged, y)["recall"],
+        "precision_flagged": _precision_recall(flagged, y)["precision"],
+        "recall_blocked": _precision_recall(blocked, y)["recall"],
+        "precision_blocked": _precision_recall(blocked, y)["precision"],
+        "decision_agreement": float(
+            np.mean([a is b for a, b in zip(decisions, champion_decisions, strict=True)])
+        ),
+        "patterns_recall_flagged": patterns,
+        "latency_ms_per_call": per_call_ms,
+    }
+
+
+def drift_self_check(model: FraudModel, records: Sequence[ReplayRecord]) -> dict[str, Any]:
+    """PSI of the test window against the training reference: should read 'stable'."""
+    if model.drift_reference is None or not records:
+        return {}
+    ref = model.drift_reference
+    x = _test_matrix(records)
+    risk = np.asarray([r.result.risk_score for r in records])
+    features = {n: ref.features[n].psi(x[:, i]) for i, n in enumerate(FEATURE_NAMES)}
+    return {"features": features, "risk_score": ref.risk.psi(risk)}
 
 
 def file_sha256(path: Path) -> str:

@@ -7,6 +7,11 @@ probability, so that `risk_score ≈ 100 · P(fraud)` and the policy thresholds
 have a probabilistic meaning. Isotonic rather than Platt scaling: at a 0.4 %
 base rate the logistic curve was badly under-confident in the tail (see the
 model evaluation report). Monotone, so ranking (PR-AUC) is unchanged.
+
+An optional autoencoder `challenger` is scored in shadow mode next to the
+forest (see `autoencoder.py`), and an optional `drift_reference` records the
+training distribution for PSI monitoring (see `drift.py`). Both default to
+`None`, so artifacts trained before they existed still load.
 """
 
 from collections.abc import Mapping
@@ -19,6 +24,8 @@ import numpy as np
 import numpy.typing as npt
 from sklearn.ensemble import IsolationForest
 
+from petosvahti.scoring.autoencoder import Autoencoder
+from petosvahti.scoring.drift import DriftReference
 from petosvahti.scoring.features import FEATURE_NAMES, FeatureVector
 from petosvahti.scoring.forest import CompiledForest
 from petosvahti.scoring.reasons import Reason, explain
@@ -39,6 +46,8 @@ class FraudModel:
     trained_at: str
     feature_names: tuple[str, ...] = FEATURE_NAMES
     summary: dict[str, Any] = field(default_factory=dict)
+    challenger: Autoencoder | None = None
+    drift_reference: DriftReference | None = None
 
     def anomaly(self, x: FloatArray) -> FloatArray:
         """Raw anomaly score; higher = more isolated (≈ 0.35 normal, > 0.6 odd)."""
@@ -55,6 +64,12 @@ class FraudModel:
 
     def risk_one(self, features: FeatureVector) -> float:
         return float(self.risk(np.asarray([features], dtype=np.float64))[0])
+
+    def challenger_risk_one(self, features: FeatureVector) -> float | None:
+        """Shadow score from the challenger; never used for the decision."""
+        if self.challenger is None:
+            return None
+        return float(self.challenger.risk(np.asarray([features], dtype=np.float64))[0])
 
     def explain(self, features: FeatureVector, limit: int = 4) -> list[Reason]:
         return explain(features, self.reason_rates, limit)
@@ -77,4 +92,10 @@ class FraudModel:
         return obj
 
     def describe(self) -> Mapping[str, Any]:
-        return {"version": self.version, "trained_at": self.trained_at, **self.summary}
+        return {
+            "version": self.version,
+            "trained_at": self.trained_at,
+            "challenger": "autoencoder" if self.challenger is not None else None,
+            "drift_reference": self.drift_reference is not None,
+            **self.summary,
+        }

@@ -107,7 +107,7 @@ button.btn:disabled { opacity: .5; cursor: not-allowed; }
 .row + .row { margin-top: 10px; }
 .row label { color: var(--muted); font-size: 12.5px; min-width: 64px; }
 input[type="range"] { flex: 1; accent-color: var(--accent); }
-input[type="number"] { font: inherit; width: 120px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+input[type="number"], input[type="password"] { font: inherit; width: 120px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .scenario-desc { color: var(--muted); font-size: 12.5px; margin: 10px 0; min-height: 36px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; margin: 8px 0 12px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -130,6 +130,14 @@ dialog .head { display: flex; justify-content: space-between; align-items: cente
 dialog .body { padding: 14px 16px; }
 dialog table td { padding: 4px 0; border: 0; }
 .empty { color: var(--muted); text-align: center; padding: 48px 12px; }
+.rq { display: grid; gap: 8px; }
+.rq-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 4px; }
+.rq-item .top { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.rq-item .top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rq-item .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.rq-item .actions button { padding: 4px 10px; font-size: 12px; }
+.drift-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; padding: 2px 0; }
+.st-stable { color: var(--ok); } .st-moderate { color: var(--warn); } .st-significant { color: var(--bad); }
 .hidden { display: none !important; }
 @media (max-width: 640px) {
   header, main { padding-left: 16px; padding-right: 16px; }
@@ -237,6 +245,16 @@ dialog table td { padding: 4px 0; border: 0; }
           <p class="truth" id="fraud-eur" style="margin:10px 0 0"></p>
         </div>
       </section>
+
+      <section class="card audit-only hidden">
+        <div class="head"><h2>Analyst review queue</h2><span class="hint" id="rq-info"></span></div>
+        <div class="body"><div class="rq" id="rq"><p class="truth">Nothing waiting for review.</p></div></div>
+      </section>
+
+      <section class="card">
+        <div class="head"><h2>Model health</h2><span class="hint">drift vs. training (PSI)</span></div>
+        <div class="body" id="drift"><p class="truth">Collecting traffic…</p></div>
+      </section>
     </aside>
   </div>
 </main>
@@ -244,7 +262,21 @@ dialog table td { padding: 4px 0; border: 0; }
 <footer>
   Synthetic data only — no real customers. ·
   <a href="/docs">API docs</a> · <a href="/metrics">Prometheus metrics</a> · <a href="/health">Health</a>
+  <span id="key-link" class="hidden"> · <button class="link" type="button" id="set-key">API key</button></span>
 </footer>
+
+<dialog id="keydlg">
+  <form method="dialog">
+    <div class="head"><h2>API key required</h2></div>
+    <div class="body">
+      <p class="truth" style="margin-top:0">This server has <code>PETOSVAHTI_API_KEYS</code> set. The key is kept in this browser only.</p>
+      <div class="row">
+        <input type="password" id="keyinput" autocomplete="off" aria-label="API key" style="flex:1;width:auto">
+        <button class="btn primary" type="submit" value="save">Save</button>
+      </div>
+    </div>
+  </form>
+</dialog>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -281,8 +313,28 @@ function el(tag, props = {}, ...children) {
   for (const c of children) if (c != null) n.append(c);
   return n;
 }
-async function api(path, opts) {
-  const r = await fetch(path, opts);
+const KEY_STORE = "petosvahti.apiKey";
+function apiKey() { try { return localStorage.getItem(KEY_STORE) || ""; } catch (_) { return ""; } }
+let askingKey = null, keyDismissed = false;
+function askKey() {
+  if (!askingKey) askingKey = new Promise((resolve) => {
+    const d = $("#keydlg");
+    $("#keyinput").value = "";
+    d.addEventListener("close", () => {
+      const v = d.returnValue === "save" ? $("#keyinput").value.trim() : "";
+      if (v) { try { localStorage.setItem(KEY_STORE, v); } catch (_) { /* private mode: session only */ } }
+      keyDismissed = !v; askingKey = null; d.returnValue = ""; resolve(v);
+    }, { once: true });
+    d.showModal();
+  });
+  return askingKey;
+}
+async function api(path, opts = {}, retried = false) {
+  const headers = { ...(opts.headers || {}) };
+  const k = apiKey();
+  if (k) headers["X-API-Key"] = k;
+  const r = await fetch(path, { ...opts, headers });
+  if (r.status === 401 && !retried && !keyDismissed) { await askKey(); return api(path, opts, true); }
   if (!r.ok) { const e = new Error(await r.text()); e.status = r.status; throw e; }
   return r.json();
 }
@@ -344,7 +396,8 @@ function showDetail(e) {
   if (r.reasons.length) body.append(el("ul", {}, ...r.reasons.map((x) => el("li", { text: x.description }))));
   const rows = Object.entries(r.features).map(([k, v]) => el("tr", {}, el("td", { class: "truth", text: k }), el("td", { class: "num", text: String(v) })));
   body.append(el("h2", { text: "Model features", style: "font-size:13px;margin:14px 0 4px" }), el("table", {}, el("tbody", {}, ...rows)));
-  body.append(el("p", { class: "truth", text: `Transaction ${t.transaction_id} · device ${t.device_id} · model ${r.model_version}` }));
+  const shadow = r.challenger_risk == null ? "" : ` · challenger (shadow) ${r.challenger_risk.toFixed(1)}`;
+  body.append(el("p", { class: "truth", text: `Transaction ${t.transaction_id} · device ${t.device_id} · model ${r.model_version}${shadow}` }));
   $("#detail").showModal();
 }
 $("#d-close").onclick = () => $("#detail").close();
@@ -383,7 +436,9 @@ async function pollStats() {
       status.textContent = src.ready ? `Live · Kafka ${src.topic}` : "Waiting for Kafka…";
       setText("#clock-label", "Stream time (Helsinki)");
       setText("#clock", dtFmt.format(new Date(src.sim_time)));
-      if (src.replayed) $("#empty").textContent = `Replayed ${int.format(src.replayed)} historical messages; waiting for live traffic…`;
+      if (src.replayed && !s.scored) $("#empty").textContent = `Replayed ${int.format(src.replayed)} historical messages; waiting for live traffic…`;
+      if (src.resumed_from_snapshot && !s.scored) $("#empty").textContent = "Resumed from a feature-store snapshot; waiting for live traffic…";
+      if (src.e2e_latency_ms) setText("#k-p50", `p50 ${s.latency_ms.p50.toFixed(2)} ms · Kafka end-to-end p99 ${src.e2e_latency_ms.p99.toFixed(0)} ms`);
     } else {
       status.className = "pill"; status.textContent = "API only";
       setText("#clock", dtFmt.format(new Date()));
@@ -455,11 +510,73 @@ $("#send").addEventListener("click", async () => {
   } catch (e) { toast("Scoring failed: " + e.message.slice(0, 120)); }
 });
 
+// ---- analyst review queue (needs the audit log) ---------------------------
+function reviewItem(it) {
+  const act = (outcome) => async (ev) => {
+    const card = ev.target.closest(".rq-item");
+    card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try {
+      await post(`/api/audit/decisions/${encodeURIComponent(it.transaction_id)}/review`, { outcome });
+      toast(outcome === "fraud" ? `Confirmed as fraud: ${it.customer_id}` : `Released ${it.customer_id}'s payment as legitimate`);
+      card.remove();
+    } catch (e) {
+      toast("Review failed: " + e.message.slice(0, 100));
+      card.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    }
+  };
+  const reasons = (it.reasons || []).map((c) => REASONS[c] || c).join(", ") || "no reason codes";
+  return el("div", { class: "rq-item" },
+    el("div", { class: "top" }, el("b", { text: `${it.customer_id} → ${it.payee_name}`, title: it.payee_id }), el("span", { text: eur.format(it.amount_eur) })),
+    el("div", { class: "truth", text: `risk ${it.risk_score.toFixed(0)} · ${RAILS[it.channel] || it.channel} · ${reasons}` }),
+    el("div", { class: "actions" },
+      el("button", { class: "btn", type: "button", text: "Confirm fraud", onclick: act("fraud") }),
+      el("button", { class: "btn", type: "button", text: "Legit — release", onclick: act("legit") })));
+}
+async function pollReviews() {
+  try {
+    const q = await api("/api/review-queue?limit=6");
+    const box = $("#rq"); box.replaceChildren();
+    setText("#rq-info", `${q.stats.reviews.fraud} confirmed · ${q.stats.reviews.legit} released`);
+    if (!q.items.length) box.append(el("p", { class: "truth", text: "Nothing waiting for review." }));
+    for (const it of q.items) box.append(reviewItem(it));
+  } catch (_) { /* keep polling */ }
+  setTimeout(pollReviews, 3000);
+}
+
+// ---- model health (PSI drift) ------------------------------------------------
+const band = (v) => (v >= 0.25 ? "significant" : v >= 0.1 ? "moderate" : "stable");
+async function pollDrift() {
+  try {
+    const d = await api("/api/drift");
+    const box = $("#drift"); box.replaceChildren();
+    if (d.status === "unavailable") {
+      box.append(el("p", { class: "truth", text: "This model has no drift reference — retrain with `petosvahti train` to enable." }));
+    } else if (d.status === "insufficient_data") {
+      box.append(el("p", { class: "truth", text: `Collecting traffic: ${int.format(d.window)} of ${int.format(d.min_samples)} transactions needed.` }));
+    } else {
+      box.append(el("p", { style: "margin:0 0 6px" }, el("b", { class: `st-${d.status}`, text: d.status }),
+        ` · max PSI ${d.max_psi.toFixed(3)} · risk-score PSI ${d.risk_score.toFixed(3)}`));
+      for (const [k, v] of Object.entries(d.features).sort((a, b) => b[1] - a[1]).slice(0, 4)) {
+        box.append(el("div", { class: "drift-row" }, el("span", { class: "truth", text: k }), el("span", { class: `st-${band(v)}`, text: v.toFixed(3) })));
+      }
+      box.append(el("p", { class: "truth", style: "margin:8px 0 0", text: "PSI < 0.10 stable · 0.10–0.25 investigate · > 0.25 retrain. The demo simulator injects ~3× the training fraud rate, so some drift is expected here." }));
+    }
+  } catch (_) { /* keep polling */ }
+  setTimeout(pollDrift, 10000);
+}
+
 // ---- boot ---------------------------------------------------------------
+$("#set-key").addEventListener("click", () => { keyDismissed = false; askKey(); });
 api("/api/model").then((m) => {
   setText("#model", m.version);
   setText("#policy", `review ≥ ${m.thresholds.review_from} · block > ${m.thresholds.block_above}`);
+  if (m.auth_required) $("#key-link").classList.remove("hidden");
+  if (m.audit_enabled) {
+    document.querySelectorAll(".audit-only").forEach((n) => n.classList.remove("hidden"));
+    pollReviews();
+  }
 }).catch(() => {});
+pollDrift();
 api("/api/stats").then((s) => { if (s.source.rate) { $("#rate").value = s.source.rate; setText("#rate-val", `${s.source.rate} tx/s`); } }).catch(() => {});
 pollEvents(); pollStats(); loadScenarios();
 </script>

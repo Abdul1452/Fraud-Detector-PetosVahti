@@ -2,6 +2,7 @@
 
 import threading
 from time import perf_counter
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -21,6 +22,7 @@ class ScoreResult(BaseModel):
     model_version: str
     latency_ms: float
     features: dict[str, float]
+    challenger_risk: float | None = None  # shadow model, never drives the decision
 
 
 class Scorer:
@@ -44,6 +46,7 @@ class Scorer:
             risk = round(self.model.risk_one(features), 1)
             decision = decide(risk)
             self.store.update(tx, learn=decision is Decision.APPROVE)
+        challenger = self.model.challenger_risk_one(features)
         return ScoreResult(
             transaction_id=tx.transaction_id,
             customer_id=tx.customer_id,
@@ -53,9 +56,20 @@ class Scorer:
             model_version=self.model.version,
             latency_ms=round((perf_counter() - started) * 1000, 3),
             features={k: round(v, 4) for k, v in as_dict(features).items()},
+            challenger_risk=None if challenger is None else round(challenger, 1),
         )
 
     def observe(self, tx: Transaction) -> None:
         """Add historical, already-settled traffic to customer profiles (warm-up)."""
         with self._lock:
             self.store.update(tx, learn=True)
+
+    def reset_state(self) -> None:
+        """Forget every profile (restored state turned out to be inconsistent)."""
+        with self._lock:
+            self.store = FeatureStore()
+
+    def export_state(self) -> dict[str, dict[str, Any]]:
+        """Consistent copy of all profiles, taken under the scoring lock."""
+        with self._lock:
+            return self.store.to_state()
