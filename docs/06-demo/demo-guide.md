@@ -11,7 +11,7 @@ petosvahti demo                 # first run trains the model (~2 min); later run
 
 The dashboard opens at <http://localhost:8000>. Give it ~5 seconds: the status pill goes from **Warming up** (profiles are being built from 35 days of simulated history) to **Live · simulator**.
 
-Want a clean slate between rehearsals? Stop with `Ctrl+C` and start again — everything except the trained model lives in memory.
+Want a clean slate between rehearsals? Stop with `Ctrl+C` and start again — profiles and counters live in memory. Decisions are also written to the audit log in `data/audit.sqlite3`; delete that file for an empty review queue.
 
 ## The script
 
@@ -47,11 +47,19 @@ Click **Card testing**: a burst of €0.50–4 charges at random web shops from 
 
 Switch the feed to **Flagged only** to show just the interesting rows.
 
+### 4b. The analyst's side (60 s)
+
+Scroll to **Analyst review queue**: every payment sent to `review` waits here, with its reasons. Click **Confirm fraud** on one and **Legit — release** on another.
+
+> "The review band is the GDPR Art. 22 human-in-the-loop path. The analyst's verdict is stored next to the model's decision, never over it — so a supervisor can see what the machine decided and what a person concluded. Those verdicts are also the labels the next, supervised model will learn from."
+
+Optional: open `http://localhost:8000/api/audit/decisions/<transaction id>` (from the row dialog) to show the persisted record — model version, reasons, features, latency and the review.
+
 ### 5. Numbers and honesty (60 s)
 
 Point at **Fraud caught** and **False alarms** (computed against the simulator's ground truth, which the model never sees), and at **Detection by pattern**.
 
-Open [`docs/05-evaluation/model-evaluation-v1.md`](../05-evaluation/model-evaluation-v1.md):
+Open [`docs/05-evaluation/model-evaluation-v2.md`](../05-evaluation/model-evaluation-v2.md):
 
 - PR-AUC 0.94 on a 14-day test window replayed through the live scoring code; 95 % of fraud flagged, 82 % blocked outright at 98 % precision.
 - Compared against a static rules baseline and a supervised reference.
@@ -63,6 +71,9 @@ Open [`docs/05-evaluation/model-evaluation-v1.md`](../05-evaluation/model-evalua
 - `http://localhost:8000/metrics` — Prometheus counters and latency quantiles.
 - `docker compose up --build` — the same scoring core behind Kafka: producer → `petosvahti.transactions` → scorer → `petosvahti.decisions`.
 - The compiled Isolation Forest: scikit-learn takes ~30 ms per single prediction; flattening the trees made it ~0.05–0.4 ms with identical scores (a unit test proves equality).
+- **Model health** card: population stability index of live traffic against the training data. The demo runs ~3× the training fraud rate, so some drift is expected.
+- **Shadow challenger**: click a row — the dialog shows the autoencoder's score next to the champion's. It is evaluated on every decision but never decides; on the test replay it loses (PR-AUC 0.66 vs 0.94), and the report says so.
+- **Security**: start with `PETOSVAHTI_API_KEYS=demo-key petosvahti demo` and the dashboard asks for the key; `/score` without it returns 401.
 
 ## Likely questions
 
@@ -72,7 +83,8 @@ Open [`docs/05-evaluation/model-evaluation-v1.md`](../05-evaluation/model-evalua
 | Why unsupervised? | Real fraud labels arrive weeks late and incomplete. The forest works on unlabelled traffic; labels are only used to calibrate the score and pick thresholds. |
 | What happens to `review`? | It's the human-in-the-loop band (GDPR Art. 22) — in a bank, an analyst queue or a step-up confirmation in the app. About one case per 1 000 payments. |
 | Is the AI Act a problem? | Fraud detection is explicitly excepted from the high-risk credit-scoring category (Annex III 5(b)); the project still logs model version and reasons for every decision. |
-| What would you build next? | A persistent decision log (PostgreSQL), a supervised challenger trained on confirmed review outcomes, drift monitoring, and authentication on the API. |
+| What would you build next? | A supervised challenger trained on the analyst verdicts the audit log now collects, drift-triggered retraining, an external state store for scale-out, and gateway-based auth with analyst/operator roles. |
+| What happens if the service restarts? | With `PETOSVAHTI_STATE_PATH` set, customer profiles (and, with Kafka, the consumed offsets) are restored from a snapshot instead of being rebuilt from history. |
 
 ## If something goes wrong
 
