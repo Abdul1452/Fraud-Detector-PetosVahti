@@ -9,8 +9,8 @@ Petosvahti (*Finnish: "fraud guard"*) is a Stripe Radar-style fraud detection se
 ## Run the demo (2 minutes)
 
 ```bash
-git clone https://github.com/Abdul1452/petosvahti.git
-cd petosvahti
+git clone https://github.com/Abdul1452/Fraud-Detector-PetosVahti.git
+cd Fraud-Detector-PetosVahti
 python -m venv .venv
 .venv\Scripts\activate            # Windows   (macOS/Linux: source .venv/bin/activate)
 pip install -e ".[dev]"
