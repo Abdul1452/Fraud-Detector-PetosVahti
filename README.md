@@ -2,6 +2,8 @@
 
 **Real-time transaction fraud detection for the Finnish payments market.**
 
+![Live dashboard: an account takeover and a "safe account" scam are injected, sent to review, then blocked with reason codes](docs/06-demo/demo.gif)
+
 Petosvahti (*Finnish: "fraud guard"*) is a Stripe Radar-style fraud detection service: transactions stream in (in-process simulator or Kafka), an Isolation Forest scores each one for fraud risk in under a millisecond, and a FastAPI service returns `approve` / `review` / `block` with human-readable reason codes — watched live on an ops dashboard, persisted in an audit log, and worked by analysts in a review queue.
 
 > Portfolio & learning project by [Abdullahi Olamilekan Abdulwasiu](https://github.com/Abdul1452) — Software Engineering & Project Management, Turku UAS. Run with the documentation and governance discipline of a real Finnish enterprise (Nordea/Wärtsilä-style).
