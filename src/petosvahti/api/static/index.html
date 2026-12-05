@@ -77,6 +77,15 @@ tr.watched td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .only-flagged tr.approve { display: none; }
 td.num { text-align: right; }
 td.why { white-space: normal; min-width: 150px; }
+/* Laptop widths: keep all nine feed columns visible without horizontal scroll */
+@media (min-width: 1101px) and (max-width: 1480px) { .grid { grid-template-columns: minmax(0, 1fr) 340px; } }
+@media (max-width: 1480px) {
+  th, td { padding-left: 7px; padding-right: 7px; }
+  td .payee { max-width: 130px; }
+  td .risk { min-width: 92px; }
+  td.why { min-width: 128px; }
+  td.truthcol { white-space: normal; min-width: 70px; }
+}
 .payee { max-width: 170px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
 .cc { font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
 .risk { display: flex; align-items: center; gap: 8px; min-width: 120px; }
@@ -372,7 +381,7 @@ function renderRow(e) {
     el("td", {}, riskCell(r)),
     el("td", {}, el("span", { class: `chip ${r.decision}`, text: r.decision })),
     reasons,
-    el("td", {}, truthCell(e)));
+    el("td", { class: "truthcol" }, truthCell(e)));
   if (watched.has(t.customer_id)) tr.classList.add("watched");
   return tr;
 }
