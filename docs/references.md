@@ -46,3 +46,4 @@ Central bibliography for all project documents. Cite as `[Rn]` in any doc. **Ver
 | R23 | Schwaber & Sutherland — *The Scrum Guide* (2020). https://scrumguides.org/ |
 | R24 | Nygard, M. — *Documenting Architecture Decisions* (origin of the ADR format). https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions |
 | R25 | Conventional Commits specification. https://www.conventionalcommits.org/ |
+| R26 | Lopez-Rojas, E. A., Elmir, A. & Axelsson, S. — *PaySim: A financial mobile money simulator for fraud detection*. 28th European Modeling and Simulation Symposium (EMSS), 2016. Dataset: https://www.kaggle.com/datasets/ealaxi/paysim1 |

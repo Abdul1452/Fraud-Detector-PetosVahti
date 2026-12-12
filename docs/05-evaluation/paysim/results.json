@@ -1,0 +1,302 @@
+{
+  "dataset": {
+    "test_transactions": 59862,
+    "test_fraud": 522,
+    "test_fraud_rate": 0.008720056129096923,
+    "train_transactions": 811188,
+    "train_fraud_rate": 0.0006373368442333959
+  },
+  "headline": {
+    "pr_auc": 0.05653584291254807,
+    "roc_auc": 0.7997395843421958,
+    "precision_top1pct": 0.06521739130434782,
+    "precision_flagged": 0.34210526315789475,
+    "recall_flagged": 0.02490421455938697,
+    "precision_blocked": 0.0,
+    "recall_blocked": 0.0,
+    "alerts_per_1000": 0.6347933580568641,
+    "legit_blocked_per_1000": 0.0,
+    "fraud_value_eur": 873489475.5699999,
+    "fraud_value_stopped_eur": 0.0,
+    "fraud_value_held_eur": 77161870.32
+  },
+  "baselines": {
+    "rules": {
+      "precision": 0.008910975923228514,
+      "recall": 0.9961685823754789,
+      "alerts_per_1000": 974.8254318265343
+    },
+    "supervised_pr_auc": 0.07238630432333085
+  },
+  "thresholds": [
+    {
+      "threshold": 10,
+      "precision": 0.09463051568314726,
+      "recall": 0.34099616858237547,
+      "alerts_per_1000": 31.422271223814775
+    },
+    {
+      "threshold": 20,
+      "precision": 0.34210526315789475,
+      "recall": 0.02490421455938697,
+      "alerts_per_1000": 0.6347933580568641
+    },
+    {
+      "threshold": 30,
+      "precision": 0.34210526315789475,
+      "recall": 0.02490421455938697,
+      "alerts_per_1000": 0.6347933580568641
+    },
+    {
+      "threshold": 40,
+      "precision": 0.375,
+      "recall": 0.011494252873563218,
+      "alerts_per_1000": 0.2672814139186796
+    },
+    {
+      "threshold": 50,
+      "precision": 0.375,
+      "recall": 0.011494252873563218,
+      "alerts_per_1000": 0.2672814139186796
+    },
+    {
+      "threshold": 60,
+      "precision": 0.4,
+      "recall": 0.011494252873563218,
+      "alerts_per_1000": 0.2505763255487622
+    },
+    {
+      "threshold": 70,
+      "precision": 0.0,
+      "recall": 0.0,
+      "alerts_per_1000": 0.0
+    },
+    {
+      "threshold": 80,
+      "precision": 0.0,
+      "recall": 0.0,
+      "alerts_per_1000": 0.0
+    },
+    {
+      "threshold": 85,
+      "precision": 0.0,
+      "recall": 0.0,
+      "alerts_per_1000": 0.0
+    },
+    {
+      "threshold": 90,
+      "precision": 0.0,
+      "recall": 0.0,
+      "alerts_per_1000": 0.0
+    },
+    {
+      "threshold": 95,
+      "precision": 0.0,
+      "recall": 0.0,
+      "alerts_per_1000": 0.0
+    }
+  ],
+  "latency_ms": {
+    "p50": 0.112,
+    "p95": 0.188,
+    "p99": 0.3,
+    "max": 1303.861,
+    "calls_over_10ms": 1
+  },
+  "errors": {
+    "false_negatives": 509,
+    "false_negative_median_eur": 451663.55,
+    "false_negative_reasons": [
+      [
+        "AMOUNT_UNUSUAL + INSTANT_HIGH_VALUE + NEW_DEVICE + NEW_PAYEE",
+        398
+      ],
+      [
+        "AMOUNT_UNUSUAL + INSTANT_HIGH_VALUE + NEW_DEVICE + NIGHT_TIME",
+        110
+      ],
+      [
+        "AMOUNT_UNUSUAL + NEW_DEVICE + NEW_PAYEE",
+        1
+      ]
+    ],
+    "false_positives": 25,
+    "false_positives_blocked": 0,
+    "false_positive_channels": [
+      [
+        "card",
+        12
+      ],
+      [
+        "sepa_instant",
+        9
+      ],
+      [
+        "online_bank",
+        4
+      ]
+    ],
+    "false_positive_reasons": [
+      [
+        "NEW_DEVICE + NEW_PAYEE",
+        15
+      ],
+      [
+        "NEW_DEVICE + NEW_PAYEE + NIGHT_TIME",
+        8
+      ],
+      [
+        "AMOUNT_UNUSUAL + NEW_PAYEE + NIGHT_TIME",
+        1
+      ],
+      [
+        "AMOUNT_UNUSUAL + INSTANT_HIGH_VALUE + NEW_DEVICE + NIGHT_TIME",
+        1
+      ]
+    ]
+  },
+  "paysim": {
+    "file": "paysim.zip",
+    "customer_fraction": 0.2,
+    "channel_mapping": {
+      "TRANSFER": "sepa_instant",
+      "CASH_OUT": "sepa_instant",
+      "PAYMENT": "card",
+      "DEBIT": "online_bank",
+      "CASH_IN": "online_bank"
+    },
+    "windows_steps": {
+      "warmup": [
+        1,
+        168
+      ],
+      "train": [
+        169,
+        408
+      ],
+      "calib": [
+        409,
+        504
+      ],
+      "test": [
+        505,
+        743
+      ]
+    },
+    "pr_auc_random_baseline": 0.008720056129096923,
+    "pr_auc_uncalibrated_anomaly": 0.05720049144899206,
+    "roc_auc_uncalibrated_anomaly": 0.7936487182765207,
+    "paysim_isFlaggedFraud_rule": {
+      "precision": 1.0,
+      "recall": 0.0038314176245210726
+    },
+    "customers_with_one_transaction_share": 0.9985380151489028,
+    "by_type": {
+      "CASH_IN": {
+        "transactions": 13635,
+        "fraud": 0
+      },
+      "CASH_OUT": {
+        "transactions": 19078,
+        "fraud": 260,
+        "pr_auc": 0.1008638220273674
+      },
+      "DEBIT": {
+        "transactions": 443,
+        "fraud": 0
+      },
+      "PAYMENT": {
+        "transactions": 20980,
+        "fraud": 0
+      },
+      "TRANSFER": {
+        "transactions": 5726,
+        "fraud": 262,
+        "pr_auc": 0.18131231344050244
+      }
+    },
+    "calibration_thresholds": [
+      {
+        "threshold": 10,
+        "precision": 0.15135135135135136,
+        "recall": 0.3559322033898305,
+        "alerts_per_1000": 36.35768096953816
+      },
+      {
+        "threshold": 20,
+        "precision": 0.5238095238095238,
+        "recall": 0.046610169491525424,
+        "alerts_per_1000": 1.3756960366852276
+      },
+      {
+        "threshold": 30,
+        "precision": 0.5238095238095238,
+        "recall": 0.046610169491525424,
+        "alerts_per_1000": 1.3756960366852276
+      },
+      {
+        "threshold": 40,
+        "precision": 0.6153846153846154,
+        "recall": 0.03389830508474576,
+        "alerts_per_1000": 0.8516213560432361
+      },
+      {
+        "threshold": 50,
+        "precision": 0.6153846153846154,
+        "recall": 0.03389830508474576,
+        "alerts_per_1000": 0.8516213560432361
+      },
+      {
+        "threshold": 60,
+        "precision": 0.6363636363636364,
+        "recall": 0.029661016949152543,
+        "alerts_per_1000": 0.7206026858827382
+      },
+      {
+        "threshold": 70,
+        "precision": 0.0,
+        "recall": 0.0,
+        "alerts_per_1000": 0.0
+      },
+      {
+        "threshold": 80,
+        "precision": 0.0,
+        "recall": 0.0,
+        "alerts_per_1000": 0.0
+      },
+      {
+        "threshold": 85,
+        "precision": 0.0,
+        "recall": 0.0,
+        "alerts_per_1000": 0.0
+      },
+      {
+        "threshold": 90,
+        "precision": 0.0,
+        "recall": 0.0,
+        "alerts_per_1000": 0.0
+      },
+      {
+        "threshold": 95,
+        "precision": 0.0,
+        "recall": 0.0,
+        "alerts_per_1000": 0.0
+      }
+    ],
+    "config": {
+      "n_customers": "2000",
+      "seed": "2026",
+      "start": "2026-08-01 00:00:00+03:00",
+      "warmup_days": "31",
+      "train_days": "21",
+      "calib_days": "7",
+      "test_days": "14",
+      "fraud_incidents_per_1000_per_day": "3.5",
+      "n_estimators": "300",
+      "max_samples": "1024",
+      "challenger": "True",
+      "challenger_max_iter": "60"
+    },
+    "runtime_s": 56.3
+  }
+}

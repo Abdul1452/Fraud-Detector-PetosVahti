@@ -52,6 +52,8 @@ From the [model evaluation report](docs/05-evaluation/model-evaluation-v2.md) �
 
 These are numbers on **synthetic data whose fraud patterns I also wrote** — they show the pipeline works and the features carry signal, not what it would achieve on real bank traffic. The report's limitations section and the [generator assumptions](docs/03-architecture/generator-assumptions.md) say this at length.
 
+**Independent check:** run untuned on PaySim, a public synthetic dataset I didn't make, the same pipeline scores **PR-AUC 0.057** (random: 0.009; ROC-AUC 0.80). The 0.943 doesn't transfer. 99.85 % of PaySim customers make a single transaction, so the per-customer history features have nothing to compare against: customers with no history are this detector's blind spot. Details and what would fix it: [independent check on PaySim](docs/05-evaluation/independent-check-paysim.md).
+
 ## Why Finland?
 
 - **PSD3/PSR (agreed 2025–2026)** shifts liability for authorised push payment (APP) fraud onto payment service providers that fail to meet detection standards — real-time fraud scoring is becoming a regulatory necessity, not a nice-to-have.
@@ -113,6 +115,7 @@ Configuration is via `PETOSVAHTI_*` environment variables ([`config.py`](src/pet
 | `make check` | ruff + mypy (strict) + pytest with an 80 % coverage gate — same as CI |
 | `make report` | Retrain and regenerate the committed evaluation report |
 | `python scripts/benchmark_kaggle.py` | Same algorithm on the Kaggle credit-card set (after `make data`) |
+| `python scripts/eval_paysim.py archive.zip` | Full pipeline, untuned, on PaySim — the [independent check](docs/05-evaluation/independent-check-paysim.md) |
 
 If the `petosvahti` script is not on your PATH, `python -m petosvahti …` works the same. For the PostgreSQL backend outside Docker: `pip install -e ".[postgres]"`.
 
